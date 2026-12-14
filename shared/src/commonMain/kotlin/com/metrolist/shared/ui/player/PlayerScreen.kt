@@ -186,8 +186,6 @@ import com.metrolist.shared.generated.resources.now_playing
 import com.metrolist.shared.generated.resources.pause
 import com.metrolist.shared.generated.resources.play
 import com.metrolist.shared.generated.resources.playback_reconnecting
-import com.metrolist.shared.generated.resources.podcast_skip_next_episode
-import com.metrolist.shared.generated.resources.podcast_skip_previous_episode
 import com.metrolist.shared.generated.resources.previous
 import com.metrolist.shared.generated.resources.queue
 import com.metrolist.shared.generated.resources.repeat
@@ -2417,8 +2415,8 @@ fun PlayerScreen(
                                                     replacementArtworkReady = replacementArtworkReady,
                                                     currentPositionFlow = viewModel.currentPosition,
                                                     playbackTrackKey = viewModel::currentTrackKey,
-                                                    onPrevious = viewModel::previous,
-                                                    onNext = viewModel::next,
+                                                    onPrevious = viewModel::previousTrack,
+                                                    onNext = viewModel::nextTrack,
                                                     modifier =
                                                         Modifier
                                                             .fillMaxWidth()
@@ -3027,9 +3025,6 @@ fun PlayerScreen(
                                                             hapticManager.perform(HapticEvent.PRESS)
                                                             viewModel.nextTrack()
                                                         },
-                                                        onLongSkipPreviousLabel =
-                                                            stringResource(Res.string.podcast_skip_previous_episode),
-                                                        onLongSkipNextLabel = stringResource(Res.string.podcast_skip_next_episode),
                                                         showLabels = true,
                                                         sideButtonContainerColor = sideButtonContainerColor,
                                                         sideButtonContentColor = sideButtonContentColor,
