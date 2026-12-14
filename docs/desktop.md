@@ -166,6 +166,8 @@ Desktop scroll containers use Compose Foundation's built-in wheel animation. Sta
 
 Foundation recognizes fractional wheel rotation as precise input on Linux and macOS, but on Windows it classifies all AWT wheel events as non-precise so free-spinning and high-resolution wheels animate. Do not override this on Windows: those wheels report fractional rotation, and treating them as precise applies each delta without animation, which makes scrolling jump. See `DesktopScrollable.desktop.kt` in the Foundation sources.
 
+Foundation's Windows config scrolls one twentieth of the container height per wheel line, so a maximized window moves hundreds of pixels per notch. `DesktopScrollConfig.kt` replaces only that distance on Windows with a fixed `WheelLineHeight` per line, multiplied by the system's lines-per-notch setting. Touchpad pan gestures and page scrolling keep Foundation's handling, and Foundation still animates each notch and flings when wheel input stops.
+
 Mouse drags continue scrolling at the release velocity with the container's fling behavior. This also applies to Linux touchscreens that report touches as mouse input. Lists, grids and scroll columns use Compose's default deceleration; carousels and pagers keep their snap behavior. Movement thresholds and direction locking preserve taps and gestures handled by child controls. Precise touchpad input must track the gesture directly.
 
 ### Horizontal scrolling
