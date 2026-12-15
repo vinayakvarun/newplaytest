@@ -374,8 +374,8 @@ fun MiniPlayer(
                     swipeThreshold = swipeThreshold,
                     canSkipNext = canSkipNext && !isListenTogetherGuest,
                     canSkipPrevious = canSkipPrevious && !isListenTogetherGuest,
-                    onSkipNext = { playerConnection.skipToNext() },
-                    onSkipPrevious = { playerConnection.skipToPrevious() },
+                    onSkipNext = { playerConnection.skipToNextTrack() },
+                    onSkipPrevious = { playerConnection.skipToPreviousTrack() },
                 ),
     ) {
         if (isExpressiveMiniPlayer) {
@@ -409,6 +409,11 @@ fun MiniPlayer(
                     playerConnection.skipToNext()
                 },
                 onSkipPrevious = { playerConnection.skipToPrevious() },
+                onSwipeNext = {
+                    hapticManager.perform(HapticEvent.PRESS)
+                    playerConnection.skipToNextTrack()
+                },
+                onSwipePrevious = { playerConnection.skipToPreviousTrack() },
                 onExpand = {
                     hapticManager.perform(HapticEvent.PRESS)
                     onExpand()

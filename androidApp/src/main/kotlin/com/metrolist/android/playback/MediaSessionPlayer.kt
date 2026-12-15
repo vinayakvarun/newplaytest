@@ -370,6 +370,8 @@ class MediaSessionPlayer(
 
     private val listeners = CopyOnWriteArraySet<Player.Listener>()
     private var publishedPlaybackState: PublishedPlaybackState? = null
+
+    private val podcastPresses = PodcastSkipPresses()
     private val remoteVolumeTracker = RemoteVolumeTracker(remotePlaybackState?.value?.volume)
     private val timelineCache = MediaSessionTimelineCache(artworkUri)
     private var publishedTimeline: Timeline? = null
@@ -682,6 +684,7 @@ class MediaSessionPlayer(
         positionMs: Long,
         source: PlaybackSeekSource = PlaybackSeekSource("media_session", mapOf("command" to "seek_to")),
         cancelPendingSelections: Boolean = true,
+        publishToRoom: Boolean = false,
     ) {
         if (isPlaybackLockedProvider()) return
         if (mediaItemIndex !in 0 until mediaItemCount) return
@@ -706,6 +709,7 @@ class MediaSessionPlayer(
         } else {
             musicPlayer.seekTo(position, source)
         }
+        if (publishToRoom && action == DcPlaybackAction.SEEK) AndroidListenTogetherManager.currentManager?.sendSeek(position)
     }
 
     private fun publishPlaybackState() {
@@ -989,9 +993,45 @@ class MediaSessionPlayer(
 
     override fun hasPreviousMediaItem(): Boolean = getPreviousMediaItemIndex() != C.INDEX_UNSET
 
-    override fun seekToNext() {
+    override fun seekToNext() = skip(forward = true, mediaItem = false)
+
+    override fun seekToPrevious() = skip(forward = false, mediaItem = false)
+
+    override fun seekToNextMediaItem() = skip(forward = true, mediaItem = true)
+
+    override fun seekToPreviousMediaItem() = skip(forward = false, mediaItem = true)
+
+    private fun skip(
+        forward: Boolean,
+        mediaItem: Boolean,
+    ) {
         if (isPlaybackLockedProvider()) return
-        if (interceptDeviceConnect(DcPlaybackCommand(DcPlaybackAction.NEXT))) return
+        val song = musicPlayer.currentSong.value
+        val podcast = song.canSeekPodcast(Settings.shared.podcastSeekOnSkip, musicPlayer.currentPlaybackResource.value?.isLive == true)
+        if (!podcast) podcastPresses.reset()
+        if (podcast && song != null && podcastPresses.shouldSeek(song.id, forward)) {
+            seekByIncrement(forward, publishToRoom = true)
+            return
+        }
+        if (podcast && !forward) {
+            val index = getPreviousMediaItemIndex()
+            if (index == C.INDEX_UNSET) return
+            PlaybackSelections.select()
+            if (interceptDeviceConnect(DcPlaybackCommand(DcPlaybackAction.SELECT, index = index), musicPlayer.queueSnapshot())) return
+            seekToPreviousMediaItemInternal()
+            return
+        }
+        val action = if (forward) DcPlaybackAction.NEXT else DcPlaybackAction.PREVIOUS
+        if (interceptDeviceConnect(DcPlaybackCommand(action))) return
+        when {
+            forward && mediaItem -> seekToNextMediaItemInternal()
+            forward -> seekToNextTrackInternal()
+            mediaItem -> seekToPreviousMediaItemInternal()
+            else -> seekToPreviousTrackInternal()
+        }
+    }
+
+    private fun seekToNextTrackInternal() {
         if (extendPlaylistBeforeSkip()) return
         val mode = repeatMode.value
         val index = musicPlayer.currentMediaItemIndex.value
@@ -1003,15 +1043,20 @@ class MediaSessionPlayer(
         }
     }
 
-    override fun seekToPrevious() {
-        if (isPlaybackLockedProvider()) return
-        if (interceptDeviceConnect(DcPlaybackCommand(DcPlaybackAction.PREVIOUS))) return
+    private fun seekToNextMediaItemInternal() {
+        if (extendPlaylistBeforeSkip()) return
+        getNextMediaItemIndex().takeUnless { it == C.INDEX_UNSET }?.let {
+            musicPlayer.skipToQueueItem(it, resumePlayback = musicPlayer.wantsPlayback)
+        }
+    }
+
+    private fun seekToPreviousTrackInternal() {
         val remoteState = remotePlaybackState?.value?.takeIf { it.isConnected }
         if (remoteState == null) {
             musicPlayer.skipToPrevious(repeatAll = repeatMode.value == Player.REPEAT_MODE_ALL, resumePlayback = musicPlayer.wantsPlayback)
         } else if (isCurrentMediaItemLive) {
             val previousIndex = getPreviousMediaItemIndex()
-            if (previousIndex != C.INDEX_UNSET && previousIndex != getCurrentMediaItemIndex()) seekToPreviousMediaItem()
+            if (previousIndex != C.INDEX_UNSET && previousIndex != getCurrentMediaItemIndex()) seekToPreviousMediaItemInternal()
         } else {
             val currentIndex = musicPlayer.currentMediaItemIndex.value
             val shouldWrap =
@@ -1024,23 +1069,12 @@ class MediaSessionPlayer(
             if (!shouldWrap && shouldRestartCurrentItem(remoteState.positionMs, currentIndex)) {
                 onRemoteSeek(0L)
             } else {
-                seekToPreviousMediaItem()
+                seekToPreviousMediaItemInternal()
             }
         }
     }
 
-    override fun seekToNextMediaItem() {
-        if (isPlaybackLockedProvider()) return
-        if (interceptDeviceConnect(DcPlaybackCommand(DcPlaybackAction.NEXT))) return
-        if (extendPlaylistBeforeSkip()) return
-        getNextMediaItemIndex().takeUnless { it == C.INDEX_UNSET }?.let {
-            musicPlayer.skipToQueueItem(it, resumePlayback = musicPlayer.wantsPlayback)
-        }
-    }
-
-    override fun seekToPreviousMediaItem() {
-        if (isPlaybackLockedProvider()) return
-        if (interceptDeviceConnect(DcPlaybackCommand(DcPlaybackAction.PREVIOUS))) return
+    private fun seekToPreviousMediaItemInternal() {
         getPreviousMediaItemIndex().takeUnless { it == C.INDEX_UNSET }?.let {
             musicPlayer.skipToQueueItem(it, resumePlayback = musicPlayer.wantsPlayback, backward = it != getCurrentMediaItemIndex())
         }
@@ -1508,22 +1542,28 @@ class MediaSessionPlayer(
 
     override fun getSeekBackIncrement(): Long = Settings.shared.seekDurationSeconds * 1000L
 
-    override fun seekBack() {
-        seekTo(
-            getCurrentMediaItemIndex(),
-            maxOf(0, getCurrentPosition() - getSeekBackIncrement()),
-            PlaybackSeekSource("media_session", mapOf("command" to "seek_back")),
-        )
-    }
+    override fun seekBack() = seekByIncrement(forward = false)
 
     override fun getSeekForwardIncrement(): Long = Settings.shared.seekDurationSeconds * 1000L
 
-    override fun seekForward() {
-        val position = getCurrentPosition() + getSeekForwardIncrement()
+    override fun seekForward() = seekByIncrement(forward = true)
+
+    private fun seekByIncrement(
+        forward: Boolean,
+        publishToRoom: Boolean = false,
+    ) {
+        val target =
+            if (forward) {
+                val position = getCurrentPosition() + getSeekForwardIncrement()
+                getDuration().takeIf { it > 0L }?.let { minOf(it, position) } ?: position
+            } else {
+                maxOf(0, getCurrentPosition() - getSeekBackIncrement())
+            }
         seekTo(
             getCurrentMediaItemIndex(),
-            getDuration().takeIf { it > 0L }?.let { minOf(it, position) } ?: position,
-            PlaybackSeekSource("media_session", mapOf("command" to "seek_forward")),
+            target,
+            PlaybackSeekSource("media_session", mapOf("command" to if (forward) "seek_forward" else "seek_back")),
+            publishToRoom = publishToRoom,
         )
     }
 
